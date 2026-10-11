@@ -2,7 +2,7 @@ const express = require("express");
 const cors = require("cors");
 require("dotenv").config();
 const telemetryRoutes = require("./routes/telemetry.routes");
-
+const incidentRoutes = require('./routes/incident.routes');
 const app = express();
 
 app.use(cors());
@@ -16,6 +16,7 @@ app.get("/health", (req, res) => {
 });
 
 app.use("/api/telemetry", telemetryRoutes);
+app.use('/api/incidents', incidentRoutes);
 
 const PORT = process.env.PORT || 4000;
 

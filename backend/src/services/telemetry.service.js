@@ -11,12 +11,12 @@ async function getMetrics(service, metric, window) {
     // Let's use a regex to match either payment-service or sentinel-payment-service for job or container_name.
     // PromQL for error rate: 5xx / total.
     const query = `
-        sum(rate(http_requests_total{service=~".*${service}.*", status=~"5.."}[${window}])) or sum(rate(http_requests_total{job=~".*${service}.*", status=~"5.."}[${window}]))
+        sum(rate(http_requests_total{service=~".*${service}.*", code=~"5.."}[${window}])) or sum(rate(http_requests_total{job=~".*${service}.*", code=~"5.."}[${window}]))
         / 
         sum(rate(http_requests_total{service=~".*${service}.*"}[${window}])) or sum(rate(http_requests_total{job=~".*${service}.*"}[${window}])) * 100
     `;
     const previousQuery = `
-        sum(rate(http_requests_total{service=~".*${service}.*", status=~"5.."}[${window}] offset ${window})) or sum(rate(http_requests_total{job=~".*${service}.*", status=~"5.."}[${window}] offset ${window}))
+        sum(rate(http_requests_total{service=~".*${service}.*", code=~"5.."}[${window}] offset ${window})) or sum(rate(http_requests_total{job=~".*${service}.*", code=~"5.."}[${window}] offset ${window}))
         / 
         sum(rate(http_requests_total{service=~".*${service}.*"}[${window}] offset ${window})) or sum(rate(http_requests_total{job=~".*${service}.*"}[${window}] offset ${window})) * 100
     `;
@@ -25,12 +25,12 @@ async function getMetrics(service, metric, window) {
     // Let's simplify. Promtail/prometheus usually scrape with container_name or job.
     // Let's use `{job=~".*${service}.*"}` which is very common.
     const querySafe = `
-        sum(rate(http_requests_total{job=~".*${service}.*", status=~"5.."}[${window}])) 
+        sum(rate(http_requests_total{job=~".*${service}.*", code=~"5.."}[${window}])) 
         / 
         sum(rate(http_requests_total{job=~".*${service}.*"}[${window}])) * 100
     `;
     const previousQuerySafe = `
-        sum(rate(http_requests_total{job=~".*${service}.*", status=~"5.."}[${window}] offset ${window})) 
+        sum(rate(http_requests_total{job=~".*${service}.*", code=~"5.."}[${window}] offset ${window})) 
         / 
         sum(rate(http_requests_total{job=~".*${service}.*"}[${window}] offset ${window})) * 100
     `;
