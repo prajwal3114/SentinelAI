@@ -1,0 +1,25 @@
+global:
+  resolve_timeout: 1m
+
+route:
+  group_by: ['alertname', 'service', 'job']
+  group_wait: 10s
+  group_interval: 30s
+  repeat_interval: 2h
+  receiver: 'sentinel-backend-webhook'
+  routes:
+    # Route critical alerts faster
+    - match:
+        severity: critical
+      group_wait: 5s
+      group_interval: 15s
+      repeat_interval: 1h
+      receiver: 'sentinel-backend-webhook'
+
+receivers:
+  - name: 'sentinel-backend-webhook'
+    webhook_configs:
+      - url: 'http://telemetry-engine:4000/api/alerts/webhook'
+        send_resolved: true
+        http_config:
+          idle_conn_timeout: 30s

@@ -1,0 +1,86 @@
+groups:
+  - name: sentinel_service_alerts
+    rules:
+      # 1. Service/Target Unavailable (Payment Service)
+      - alert: PaymentServiceDown
+        expr: up{job="payment-service"} == 0
+        for: 15s
+        labels:
+          severity: critical
+          service: payment-service
+        annotations:
+          summary: "Payment service instance is down"
+          description: "Prometheus has failed to scrape payment-service for more than 15 seconds."
+          diagnostic_hint: "Check container status with 'docker logs sentinel-payment-service' and verify port 3000 health."
+
+      # 2. Service/Target Unavailable (Order Service)
+      - alert: OrderServiceDown
+        expr: up{job="order-service"} == 0
+        for: 15s
+        labels:
+          severity: critical
+          service: order-service
+        annotations:
+          summary: "Order service instance is down"
+          description: "Prometheus has failed to scrape order-service for more than 15 seconds."
+          diagnostic_hint: "Check container status with 'docker logs sentinel-order-service' and verify port 3001 health."
+
+      # 3. High HTTP Error Rate (> 5% 5xx over 1m)
+      - alert: HighHttpErrorRate
+        expr: >
+          (
+            sum by (job) (rate(http_requests_total{code=~"5.."}[1m]))
+            /
+            sum by (job) (rate(http_requests_total[1m]))
+          ) * 100 > 5
+        for: 30s
+        labels:
+          severity: critical
+          service: "{{ $labels.job }}"
+        annotations:
+          summary: "High HTTP error rate on {{ $labels.job }}"
+          description: "Service {{ $labels.job }} has an HTTP 5xx error rate of {{ $value | printf \"%.2f\" }}% (> 5%) over the last 1 minute."
+          diagnostic_hint: "Query Loki for error logs: {job=\"{{ $labels.job }}\"} |= \"error\" or check downstream dependencies like Redis/PostgreSQL."
+
+      # 4. High Request Latency (p90 > 1s over 2m)
+      - alert: HighRequestLatency
+        expr: >
+          histogram_quantile(
+            0.90,
+            sum by (le, job) (rate(http_request_duration_seconds_bucket[2m]))
+          ) > 1.0
+        for: 1m
+        labels:
+          severity: warning
+          service: "{{ $labels.job }}"
+        annotations:
+          summary: "High p90 request latency on {{ $labels.job }}"
+          description: "90% of requests to {{ $labels.job }} are taking longer than 1s (current p90: {{ $value | printf \"%.3f\" }}s)."
+          diagnostic_hint: "Inspect database connection pool wait times, slow queries, or thread event-loop blocking."
+
+      # 5. Abnormal Request Volume (> 100 req/s spike)
+      - alert: AbnormalRequestVolume
+        expr: sum by (job) (rate(http_requests_total[1m])) > 100
+        for: 1m
+        labels:
+          severity: warning
+          service: "{{ $labels.job }}"
+        annotations:
+          summary: "Traffic surge on {{ $labels.job }}"
+          description: "Service {{ $labels.job }} is experiencing elevated request volume of {{ $value | printf \"%.1f\" }} req/s."
+          diagnostic_hint: "Verify if this is organic load, an infinite client retry storm, or a DDoS spike."
+
+      # 6. Missing or Stale Metrics (Traffic unexpectedly dropped to 0 while target is up)
+      - alert: ServiceTrafficMissing
+        expr: >
+          up{job=~"payment-service|order-service"} == 1
+          and
+          (sum by (job) (rate(http_requests_total[5m])) == 0 or absent(rate(http_requests_total[5m])))
+        for: 5m
+        labels:
+          severity: info
+          service: "{{ $labels.job }}"
+        annotations:
+          summary: "No incoming HTTP requests observed on {{ $labels.job }}"
+          description: "Target {{ $labels.job }} is UP but has processed 0 requests over the last 5 minutes."
+          diagnostic_hint: "Check upstream api-gateway routing, DNS resolution, or ingress load balancer health."

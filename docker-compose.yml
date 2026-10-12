@@ -38,6 +38,11 @@ services:
       - "3000:3000"
     environment:
       - REDIS_URL=redis://redis:6379
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:3000/health || exit 1" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
     depends_on:
       redis:
         condition: service_healthy
@@ -54,6 +59,11 @@ services:
       - POSTGRES_DB=${POSTGRES_DB:-sentinel}
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:3001/health || exit 1" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
     depends_on:
       postgres:
         condition: service_healthy
@@ -67,9 +77,16 @@ services:
     environment:
       - PAYMENT_SERVICE_URL=http://payment-service:3000
       - ORDER_SERVICE_URL=http://order-service:3001
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:3002/health || exit 1" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
     depends_on:
-      - payment-service
-      - order-service
+      payment-service:
+        condition: service_started
+      order-service:
+        condition: service_started
 
   prometheus:
     image: prom/prometheus:latest
@@ -77,10 +94,42 @@ services:
     ports:
       - "9090:9090"
     volumes:
-      - ./telemetry-config/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./telemetry-config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./telemetry-config/alert.rules.yml:/etc/prometheus/alert.rules.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+      - "--storage.tsdb.retention.size=10GB"
+      - "--web.enable-lifecycle"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:9090/-/healthy || exit 1" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
     depends_on:
       - payment-service
       - order-service
+      - alertmanager
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    container_name: sentinel-alertmanager
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./telemetry-config/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:9093/-/healthy || exit 1" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   loki:
     image: grafana/loki:latest
     container_name: sentinel-loki
@@ -88,8 +137,13 @@ services:
       - "3100:3100"
     volumes:
       - ./telemetry-config/loki-config.yml:/etc/loki/local-config.yaml:ro
-      - loki-data:/loki
+      - loki_data:/loki
     command: -config.file=/etc/loki/local-config.yaml
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:3100/ready || exit 1" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
 
   promtail:
     image: grafana/promtail:latest
@@ -97,11 +151,10 @@ services:
     volumes:
       - ./telemetry-config/promtail-config.yml:/etc/promtail/config.yml:ro
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
-
     command: -config.file=/etc/promtail/config.yml
-
     depends_on:
-      - loki
+      loki:
+        condition: service_healthy
 
   telemetry-engine:
     build:
@@ -112,21 +165,30 @@ services:
     environment:
       - PROMETHEUS_URL=http://prometheus:9090
       - LOKI_URL=http://loki:3100
+      - ALERTMANAGER_URL=http://alertmanager:9093
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432
       - POSTGRES_USER=${POSTGRES_USER:-sentinel}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-sentinel}
       - POSTGRES_DB=${POSTGRES_DB:-sentinel}
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://localhost:4000/health || exit 1" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
     depends_on:
       postgres:
         condition: service_healthy
       prometheus:
-        condition: service_started
+        condition: service_healthy
+      alertmanager:
+        condition: service_healthy
       loki:
-        condition: service_started
+        condition: service_healthy
 
 volumes:
   postgres_data:
   redis_data:
-  loki-data:
-
+  prometheus_data:
+  alertmanager_data:
+  loki_data:

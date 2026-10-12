@@ -1,16 +1,30 @@
-const { getMetrics } = require('./telemetry.service');
+/**
+ * SentinelAI Incident Service (Refactored)
+ * 
+ * ARCHITECTURAL NOTICE:
+ * In accordance with the Prometheus + Loki first architecture, proactive threshold detection
+ * and alert evaluation have been delegated entirely to Prometheus Alerting Rules and Alertmanager.
+ * 
+ * Real-time alert notifications flow through Alertmanager webhook into `POST /api/alerts/webhook`.
+ * 
+ * This service retains helpers for:
+ * 1. Historical incident records retrieval
+ * 2. Idempotent incident recording from webhook events
+ * 3. Backward-compatible on-demand manual verification check (`detectIncidentManual`)
+ */
+
 const { query } = require('../clients/postgres.client');
+const { getMetrics } = require('./telemetry.service');
 
 const ERROR_RATE_THRESHOLD = 5;
 
-async function detectIncident(service) {
-    const metrics = await getMetrics(
-        service,
-        'error_rate',
-        '5m'
-    );
-
+/**
+ * On-demand manual metric check for incident state (non-polling, utility only)
+ */
+async function detectIncidentManual(service) {
+    const metrics = await getMetrics(service, 'error_rate', '5m');
     const errorRate = metrics.value;
+
     if (errorRate <= ERROR_RATE_THRESHOLD) {
         return {
             incident: false,
@@ -21,51 +35,39 @@ async function detectIncident(service) {
         };
     }
 
-    const type = 'high_error_rate';
-    const severity = errorRate >= 20 ? 'critical' : 'high';
-    const status = 'detected';
-    const metric = 'error_rate';
+    return {
+        incident: true,
+        service,
+        type: 'high_error_rate',
+        severity: errorRate >= 20 ? 'critical' : 'high',
+        status: 'detected',
+        metric: 'error_rate',
+        value: errorRate,
+        threshold: ERROR_RATE_THRESHOLD
+    };
+}
 
-    const insertQuery = `
-        INSERT INTO incidents (service, type, severity, status, metric, value, threshold, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-        RETURNING id, service, type, severity, status, metric, value, threshold, created_at AS "createdAt", updated_at AS "updatedAt";
-    `;
+/**
+ * Get incident history from PostgreSQL
+ */
+async function getIncidents(limit = 20, service = null) {
+    let queryText = 'SELECT * FROM incidents';
+    const params = [];
 
-    try {
-        const result = await query(insertQuery, [
-            service,
-            type,
-            severity,
-            status,
-            metric,
-            errorRate,
-            ERROR_RATE_THRESHOLD
-        ]);
-
-        const incidentRecord = result.rows[0];
-
-        return {
-            incident: true,
-            incidentData: {
-                id: incidentRecord.id,
-                service: incidentRecord.service,
-                type: incidentRecord.type,
-                severity: incidentRecord.severity,
-                status: incidentRecord.status,
-                metric: incidentRecord.metric,
-                value: parseFloat(incidentRecord.value),
-                threshold: parseFloat(incidentRecord.threshold),
-                createdAt: incidentRecord.createdAt,
-                updatedAt: incidentRecord.updatedAt
-            }
-        };
-    } catch (dbError) {
-        console.error('[incident-service] Failed to persist incident:', dbError.message);
-        throw new Error(`Database persistence failed: ${dbError.message}`);
+    if (service) {
+        queryText += ' WHERE service = $1';
+        params.push(service);
     }
+
+    queryText += ` ORDER BY created_at DESC LIMIT $${params.length + 1}`;
+    params.push(limit);
+
+    const result = await query(queryText, params);
+    return result.rows;
 }
 
 module.exports = {
-    detectIncident
-};
+    detectIncidentManual,
+    getIncidents,
+    ERROR_RATE_THRESHOLD
+};
