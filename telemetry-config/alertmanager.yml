@@ -21,5 +21,3 @@ receivers:
     webhook_configs:
       - url: 'http://telemetry-engine:4000/api/alerts/webhook'
         send_resolved: true
-        http_config:
-          idle_conn_timeout: 30s
