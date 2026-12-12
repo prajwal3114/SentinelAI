@@ -187,6 +187,35 @@ services:
       loki:
         condition: service_healthy
 
+  ai-service:
+    build:
+      context: ./ai-service
+    container_name: sentinel-ai-service
+    ports:
+      - "8000:8000"
+    environment:
+      - APP_NAME=SentinelAI
+      - APP_ENV=development
+      - APP_HOST=0.0.0.0
+      - APP_PORT=8000
+      - TELEMETRY_ENGINE_URL=http://telemetry-engine:4000
+      - DATABASE_URL=postgresql+psycopg://sentinel:${POSTGRES_PASSWORD:-sentinel}@postgres:5432/sentinel
+      - REDIS_URL=redis://redis:6379
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_MODEL=${OPENAI_MODEL:-}
+    healthcheck:
+      test: [ "CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')\" || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      telemetry-engine:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   redis_data:
